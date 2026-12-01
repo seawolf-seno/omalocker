@@ -40,7 +40,7 @@ VERSION = "0.1.0"
 
 TYPES = {
     "class", "person", "activity", "idea", "joint", "journal", "work",
-    "milestone", "pathway", "mastery", "objective", "home", "inbox", "guide",
+    "milestone", "pathway", "mastery", "objective", "home", "inbox", "guide", "roster",
 }
 LEVELS = ["Not yet", "Beginning", "Developing", "Proficient", "Extending"]
 AUDIENCES = {"private", "parent", "teacher", "advisor", "activity"}
@@ -479,6 +479,8 @@ def cmd_import(args):
     if not classes_dir.is_dir():
         print(f"omalocker: no classes folder at {classes_dir}", file=sys.stderr)
         return 1
+    if args.what == "students":
+        return import_students(locker, classes_dir)
     classes = read_classes(classes_dir)
     term = school_term(classes_dir)
     notes_dir, ideas_dir = locker / "Classes", locker / "Ideas"
@@ -559,6 +561,133 @@ def cmd_import(args):
           + (f", {counts['skipped']} skipped" if counts["skipped"] else ""))
     return 1 if counts["skipped"] else 0
 
+
+# ---------------------------------------------------------------- students
+#
+# Teacher Lockers only: a private note per student in People/, with their
+# levels in each class and what to work on first (OmaMastery's rule: lowest
+# level first, then the earliest taught; three at most). Plus a private
+# roster note per class that groups students by level, for planning a new
+# semester. Names come from roster.toml and mastery.csv in code; they go only
+# into People/ notes marked share: [private], which agents never open.
+
+FOCUS_MAX, STRETCH_MAX = 3, 2
+PROFICIENT = LEVELS.index("Proficient")
+
+
+def objective_group(o):
+    return str(o.get("group") or o.get("idea") or "Other")
+
+
+def student_report(c, levels, student, today):
+    """One student's levels in one class: groups (lowest level each), focus, stretch."""
+    objectives = sorted((o for o in c["objectives"] if o.get("id")),
+                        key=lambda o: str(o.get("week", "")))
+    groups, below, at_proficient, unassessed = {}, [], [], 0
+    for o in objectives:
+        level = levels.get(str(o["id"]), {}).get(student)
+        if level is None:
+            if str(o.get("week") or "") <= today:
+                unassessed += 1
+            continue
+        g = objective_group(o)
+        groups[g] = min(level, groups.get(g, level))
+        (below if level < PROFICIENT else at_proficient).append((level, o))
+    below.sort(key=lambda t: t[0])  # stable: equal levels stay in week order
+    focus = [(o, LEVELS[lv], LEVELS[lv + 1]) for lv, o in below[:FOCUS_MAX]]
+    stretch = [] if below else [(o, "Proficient", "Extending") for lv, o in at_proficient
+                                if lv == PROFICIENT][:STRETCH_MAX]
+    return {"groups": groups, "focus": focus, "stretch": stretch, "unassessed": unassessed}
+
+
+def student_section(c, r):
+    title = lambda o: str(o.get("title") or o["id"])
+    lines = [f"### {link(c['note'])}", ""]
+    if r["focus"]:
+        lines.append("Work on first:")
+        lines += [f"- {title(o)}: {lv} → aim for {nxt}" for o, lv, nxt in r["focus"]]
+    elif r["stretch"]:
+        lines.append("Everything assessed is Proficient or above. Stretch:")
+        lines += [f"- {title(o)}: {lv} → aim for {nxt}" for o, lv, nxt in r["stretch"]]
+    elif not r["groups"]:
+        lines.append("No levels yet.")
+    if r["groups"]:
+        lines += ["", "| Group | Level |", "|---|---|"]
+        lines += [f"| {g} | {LEVELS[lv]} |" for g, lv in r["groups"].items()]
+    if r["unassessed"]:
+        n = r["unassessed"]
+        lines += ["", f"{n} objective{'s' if n != 1 else ''} taught but not assessed yet."]
+    return "\n".join(lines)
+
+
+def make_private(path):
+    if path.exists():
+        path.chmod(0o600)
+
+
+def import_students(locker, classes_dir):
+    if locker_role(locker) != "teacher":
+        print("omalocker: `import students` is for a teacher's Locker "
+              "(Me.md has role: teacher; `omalocker init --role teacher`)", file=sys.stderr)
+        return 1
+    classes = read_classes(classes_dir)
+    by_id = class_notes_by_id(locker / "Classes")
+    today = datetime.date.today().isoformat()
+    people_dir = locker / "People"
+    people_dir.mkdir(parents=True, exist_ok=True)
+    people_dir.chmod(0o700)
+    counts = {"created": 0, "updated": 0, "skipped": 0}
+    sections, student_classes, newest = {}, {}, None
+
+    for c in classes:
+        c["note"] = by_id.get(c["id"]) or note_name(c["name"])
+        levels, as_of = read_levels(c["path"])
+        if as_of and (newest is None or as_of > newest):
+            newest = as_of
+        names = list(read_roster_ids(c["path"]))
+        names += sorted({s for per in levels.values() for s in per} - set(names))
+        by_level = {}
+        for student in names:
+            r = student_report(c, levels, student, today)
+            sname = note_name(student)
+            sections.setdefault(sname, []).append(student_section(c, r))
+            student_classes.setdefault(sname, []).append(c["note"])
+            for g, lv in r["groups"].items():
+                by_level.setdefault(g, {}).setdefault(lv, []).append(sname)
+        # The class roster: students grouped by level in each group, below Proficient first.
+        lines = [f"Students in {link(c['note'])}: {len(names)}."
+                 + (f" Levels as of {as_of}." if as_of else " No levels yet."), ""]
+        for g, per in by_level.items():
+            lines.append(f"## {g}")
+            for lv in sorted(per):
+                lines.append(f"- {LEVELS[lv]}: " + ", ".join(link(s) for s in sorted(per[lv])))
+            lines.append("")
+        path = people_dir / f"Roster - {note_name(c['name'])}.md"
+        owned = {"type": "roster", "class": link(c["note"]), "share": ["private"],
+                 "source": SOURCE, SOURCE: c["id"]}
+        result = upsert(path, owned, "\n".join(lines), f"Roster: {c['name']}",
+                        tail="\n## My plan for next semester\n")
+        make_private(path)
+        if result:
+            counts[result] += 1
+
+    for sname, parts in sections.items():
+        path = people_dir / f"{sname}.md"
+        owned = {"type": "person", "role": "student", "share": ["private"],
+                 "classes": [link(n) for n in dict.fromkeys(student_classes[sname])],
+                 "source": SOURCE}
+        block = "\n\n".join(parts)
+        result = upsert(path, owned, block, sname, tail="\n## My notes\n")
+        make_private(path)
+        if result:
+            counts[result] += 1
+
+    print(f"Students from {len(classes)} classes in {classes_dir} into {locker / 'People'}")
+    print(f"  {len(sections)} students; {counts['created']} notes created, "
+          f"{counts['updated']} updated" + (f", {counts['skipped']} skipped"
+                                            if counts["skipped"] else ""))
+    print("  Private notes: AI agents never open them (see AGENTS.md).")
+    return 1 if counts["skipped"] else 0
 
 
 # ---------------------------------------------------------------- mastery
@@ -2170,6 +2299,8 @@ def check_note(rel, text, index):
         problems.append(f"{kind} notes go in Mastery/")
     if kind == "objective" and props.get("level") and props["level"] not in LEVELS:
         problems.append(f"level {props['level']!r} isn't one of {', '.join(LEVELS)}")
+    if kind == "roster" and (folder != "People" or share != ["private"]):
+        problems.append("roster notes go in People/ with share: [private]")
     if kind == "home" and rel != Path("Home.md"):
         problems.append("type home is only for Home.md")
     if kind == "guide" and rel.name != "AGENTS.md":
@@ -2285,9 +2416,10 @@ def main(argv=None):
     p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("import", help="bring notes in from another app")
-    p.add_argument("what", choices=["classes", "pacterminus"],
-                   help="classes: OmaMastery classes and ideas; pacterminus: finishing the game "
-                        "becomes a milestone")
+    p.add_argument("what", choices=["classes", "students", "pacterminus"],
+                   help="classes: OmaMastery classes and ideas; students (teachers): a private "
+                        "note per student with their levels, and a roster per class; "
+                        "pacterminus: finishing the game becomes a milestone")
     p.add_argument("--classes", help="OmaMastery folder (default ~/Classes)")
     p.set_defaults(func=cmd_import)
 

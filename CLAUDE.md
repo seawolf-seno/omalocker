@@ -109,6 +109,13 @@ the school dev platform initiative (see `~/.claude/CLAUDE.md`). Siblings: `../om
   Mr. Eno as parent/teacher (his permission). No cloud: production viewer on Samuel's laptop
   (local SQLite outside the repo) behind Caddy `tls internal`; viewer.toml `ca_file` trusts
   that CA for the push only. Agents never open the child's Locker, views or viewer data.
+- 2026-11-30: `omalocker import students` (teacher Locker only): `People/<student>.md`
+  (type person, role student, `share: [private]`, mode 600; block = per class: work on first
+  (OmaMastery's rule: lowest, then earliest, 3 max; stretch when all Proficient), lowest level
+  per Canvas group (else core idea), count taught-not-assessed; `## My notes` kept) and
+  `People/Roster - <class>.md` (new type `roster`; doctor requires People/ + private).
+  For seno's own Obsidian vault to start next semester. Tested on fixtures and OmaMastery's
+  sample classes only; seno runs it on real classes (agents never open the output).
 - Scope (seno, 2026-11-10): work only in this repo; don't change sibling repos.
 - Next: seno opens `fixtures/sample-locker` in Obsidian (Phase 0); open decisions in
   `docs/plan.md` (backup key, where the viewer runs, parent sign-in, custody records);

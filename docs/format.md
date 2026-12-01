@@ -25,7 +25,7 @@ A Locker is a folder (`~/Locker`) of Markdown notes with YAML frontmatter (Obsid
 | type | properties |
 |---|---|
 | `class` | `course`, `teacher` (link), `block`, `day` (A/B), `room`, `term`, `ideas` (links), `source`, `omamastery` (the class's folder id, set by import) |
-| `person` | `role` (student/teacher/staff/mentor/family), `grad_year`, `classes`, `activities`; teacher notes about students get `share: [private]` |
+| `person` | `role` (student/teacher/staff/mentor/family), `grad_year`, `classes`, `activities`; teacher notes about students get `share: [private]` (`import students` makes one per student, with their levels in its block and `## My notes` for the teacher) |
 | `activity` | `kind`, `leader` (link), `season`, `ideas` |
 | `idea` | `joint` (link to its joint note), `classes` |
 | `joint` | `classes` (links): a big idea shared across subjects; ideas link to it |
@@ -35,6 +35,7 @@ A Locker is a folder (`~/Locker`) of Markdown notes with YAML frontmatter (Obsid
 | `pathway` | `updated` |
 | `mastery` | `class` (link), `source`, `scope` (`class` on a teacher's device: counts per level, no names), `as_of` (date of the newest level). Generated in `Mastery/<class>.md`, read-only |
 | `objective` | `class`, `idea` (links), `week`, `level` (most common level word), `tags` (`level/<word>`, for Obsidian graph colors), `source`, `omamastery` (objective id). Generated in `Mastery/<class>/`, read-only |
+| `roster` | `class` (link), `share` (always `[private]`), `source`, `omamastery` (class folder id). Teachers only: `People/Roster - <class>.md`, students grouped by level in each group, by `import students` |
 | `home` | none. `Home.md` only |
 | `inbox` | none. Quick capture in `Inbox/` |
 | `guide` | none. `AGENTS.md` only |

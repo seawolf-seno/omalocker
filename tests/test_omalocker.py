@@ -249,6 +249,93 @@ class ImportClasses(Env):
         self.assertIn("omalocker init", err)
 
 
+class ImportStudents(Env):
+    """Biology (fictional): Ava Proficient on feedback, Beginning on respiration; Ben
+    Proficient then Extending; Cy Proficient, and a respiration row that isn't a level."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_cli("init", "--role", "teacher")
+        self.run_cli("import", "classes")
+
+    def test_a_private_note_per_student(self):
+        code, out, err = self.run_cli("import", "students")
+        self.assertEqual(code, 0, err)
+        self.assertIn("4 students", out)  # Ava, Ben, Cy, and Geometry's one student
+        ava = self.locker / "People" / "Zz Ava.md"
+        props, body = om.read_note(ava)
+        self.assertEqual((props["type"], props["role"], props["share"]),
+                         ("person", "student", ["private"]))
+        self.assertEqual(props["classes"], ["[[Biology]]"])
+        self.assertEqual(stat.S_IMODE(ava.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((self.locker / "People").stat().st_mode), 0o700)
+        self.assertIn("Work on first:\n- Explain how yeast releases energy with and without "
+                      "oxygen: Beginning → aim for Developing", body)
+        self.assertIn("| Feedback loops in ecosystems | Proficient |", body)
+        self.assertIn("## My notes", body)
+        ben = self.note("People/Zz Ben.md")
+        self.assertIn("Stretch:\n- Model a predator-prey cycle and name its feedback: "
+                      "Proficient → aim for Extending", ben)
+        cy = self.note("People/Zz Cy.md")
+        self.assertIn("1 objective taught but not assessed yet.", cy)
+        code, out = self.run_cli("doctor")[:2]
+        self.assertEqual(code, 0, out)
+
+    def test_roster_groups_students_by_level(self):
+        self.run_cli("import", "students")
+        roster = self.locker / "People" / "Roster - Biology.md"
+        props, body = om.read_note(roster)
+        self.assertEqual((props["type"], props["share"], props["class"]),
+                         ("roster", ["private"], "[[Biology]]"))
+        self.assertIn("Students in [[Biology]]: 3. Levels as of 2026-11-12.", body)
+        self.assertIn("## Cellular respiration\n- Beginning: [[Zz Ava]]\n- Extending: [[Zz Ben]]",
+                      body)
+        self.assertIn("## My plan for next semester", body)
+
+    def test_roster_names_come_in_without_levels(self):
+        (self.classes / "biology" / "roster.toml").write_text(
+            '[[student]]\nname = "Zz Dee"\n')
+        self.run_cli("import", "students")
+        self.assertIn("No levels yet.", self.note("People/Zz Dee.md"))
+        self.assertIn("Students in [[Biology]]: 4.", self.note("People/Roster - Biology.md"))
+
+    def test_keeps_own_words_and_updates_levels(self):
+        self.run_cli("import", "students")
+        path = self.locker / "People" / "Zz Ava.md"
+        path.write_text(path.read_text().replace("## My notes\n", "## My notes\nLoves labs.\n"))
+        code, out, _ = self.run_cli("import", "students")
+        self.assertIn("0 notes created, 0 updated", out)
+        with open(self.classes / "biology" / "mastery.csv", "a") as f:
+            f.write("2026-11-20,Zz Ava,bio-respiration,Proficient,retake\n")
+        self.run_cli("import", "students")
+        text = path.read_text()
+        self.assertIn("Loves labs.", text)
+        self.assertNotIn("Work on first", text)
+        self.assertIn("| Cellular respiration | Proficient |", text)
+
+    def test_canvas_groups_win_over_ideas(self):
+        plan = self.classes / "biology" / "plan.toml"
+        plan.write_text(plan.read_text().replace('week = "2026-11-09"',
+                                                 'week = "2026-11-09"\ngroup = "Energy labs"'))
+        self.run_cli("import", "students")
+        self.assertIn("| Energy labs | Beginning |", self.note("People/Zz Ava.md"))
+
+    def test_only_on_a_teacher_locker(self):
+        me = self.locker / "Me.md"
+        me.write_text(me.read_text().replace("role: teacher", "role: student"))
+        code, _, err = self.run_cli("import", "students")
+        self.assertEqual(code, 1)
+        self.assertIn("teacher", err)
+        self.assertFalse((self.locker / "People" / "Zz Ava.md").exists())
+
+    def test_doctor_catches_a_roster_that_isnt_private(self):
+        self.run_cli("import", "students")
+        path = self.locker / "People" / "Roster - Biology.md"
+        path.write_text(path.read_text().replace("- private", "- teacher"))
+        code, out = self.run_cli("doctor")[:2]
+        self.assertEqual(code, 1)
+
+
 class Mastery(Env):
     def setUp(self):
         super().setUp()
